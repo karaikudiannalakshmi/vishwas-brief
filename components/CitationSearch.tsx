@@ -2,14 +2,14 @@
 
 import { useState } from "react";
 import { Citation } from "@/lib/types";
-import { useAccessCode } from "@/lib/AccessCodeContext";
+import { useAuthHeaders } from "@/lib/AccessCodeContext";
 
 export default function CitationSearch({
   onAdd,
 }: {
   onAdd: (c: Citation) => void;
 }) {
-  const code = useAccessCode();
+  const authHeaders = useAuthHeaders();
   const [q, setQ] = useState("");
   const [results, setResults] = useState<Citation[]>([]);
   const [busy, setBusy] = useState(false);
@@ -23,7 +23,7 @@ export default function CitationSearch({
     setNotConfigured(false);
     try {
       const res = await fetch(`/api/citations?q=${encodeURIComponent(q)}`, {
-        headers: { "x-access-code": code },
+        headers: authHeaders,
       });
       const data = await res.json();
       if (!res.ok) {

@@ -2,9 +2,9 @@
 
 A lightweight, one-shot case-law research and brief preparer — deliberately
 separated from the case-tracking app (`vishwas-law`). No Firebase, no
-database, no accounts: everyone in your circle shares one passcode, and
-nothing typed or uploaded here is stored anywhere. You download the
-finished brief as a file and keep it yourself.
+database: each person signs in with an email + their own passcode (set by
+you, not self-registered), and nothing typed or uploaded here is stored
+anywhere. You download the finished brief as a file and keep it yourself.
 
 ## What it does
 
@@ -56,12 +56,22 @@ found" error, check https://docs.claude.com for the current model name
 and update `ANTHROPIC_MODEL` (defaults to `claude-sonnet-4-5`, which can
 change over time).
 
-## 4. Pick a passcode
+## 4. Set up sign-in for each lawyer
 
-This app has no accounts — one shared passcode is the entire access
-control, checked on the server for every request (not just the page).
-Pick something not trivially guessable; anyone with the passcode and the
-URL can use it and spend your API credit, so don't post it publicly.
+There are no real accounts (no database to hold them), but each person
+does get their own email + passcode rather than everyone sharing one. This
+lives in a single environment variable, `AUTHORIZED_USERS`, one entry per
+person, comma-separated:
+
+```
+ramesh@example.com:blue-tiger-42:Ramesh,priya@example.com:violet-otter-19:Priya
+```
+
+Each entry is `email:passcode` or `email:passcode:Display Name` (the name
+just shows in the app's "Signed in as ..." line — optional). Pick
+passcodes that aren't trivially guessable. To add or remove someone
+later, edit this one variable and redeploy — it doesn't touch anyone
+else's line.
 
 ## 5. Configure the app
 
@@ -71,7 +81,7 @@ cp .env.local.example .env.local
 ```
 
 Fill in `.env.local`:
-- `ACCESS_CODE` — the passcode from step 4.
+- `AUTHORIZED_USERS` — the list from step 4.
 - `INDIANKANOON_API_KEY` from step 2.
 - `ANTHROPIC_API_KEY` (and optionally `ANTHROPIC_MODEL`) from step 3.
 
@@ -82,8 +92,8 @@ npm install
 npm run dev
 ```
 
-Visit http://localhost:3000, enter the passcode, and try uploading a
-document.
+Visit http://localhost:3000, sign in with one of the email/passcode pairs
+from `AUTHORIZED_USERS`, and try uploading a document.
 
 ## 6. Deploy so your friends can use it (GitHub + Vercel)
 
@@ -96,10 +106,13 @@ document.
 2. Go to https://vercel.com → **Add New → Project** → import that repo.
    Vercel auto-detects Next.js.
 3. Before deploying, add the four environment variables from your
-   `.env.local` under **Project Settings → Environment Variables**.
+   `.env.local` (`AUTHORIZED_USERS`, `INDIANKANOON_API_KEY`,
+   `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`) under **Project Settings →
+   Environment Variables**.
 4. Deploy. You'll get a `https://vishwas-brief-xxxx.vercel.app` URL —
-   share that plus the passcode with your lawyer friends (separately, not
-   in the same message, if you want to be careful).
+   send each lawyer friend the URL plus *their own* email/passcode line
+   (not everyone else's), so a leaked message only exposes one person's
+   access, not the whole circle's.
 
 No Firebase project, no security rules, no indexes to deploy — that's the
 whole point of this version.
@@ -137,6 +150,7 @@ of this pass since it needs its own account and a different code path
 - Hindi/Tamil OCR (Sarvam AI).
 - Formatted Word (.docx) export — currently plain text. An easy follow-up
   if the plain-text download isn't polished enough to actually use.
-- Real accounts / per-person audit trail — the shared passcode means you
-  can't tell which of your friends produced a given brief. Fine for a
-  small trusted circle; worth revisiting if the circle grows.
+- A real audit trail — each person has their own email/passcode now, but
+  the app doesn't currently log or show who generated which brief within
+  a session (there's nothing to log it *to*, since nothing is stored).
+  Worth adding if that matters later.

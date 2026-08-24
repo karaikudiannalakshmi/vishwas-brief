@@ -2,25 +2,44 @@
 
 import { createContext, useContext, useState, ReactNode } from "react";
 
-const STORAGE_KEY = "vishwas-brief-access-code";
+const STORAGE_KEY = "vishwas-brief-auth";
 
-type Ctx = { code: string };
+type StoredAuth = { email: string; passcode: string; name: string | null };
+type Ctx = { email: string; passcode: string; name: string | null };
 const AccessCodeContext = createContext<Ctx | undefined>(undefined);
 
-export function useAccessCode(): string {
+// Returns the headers to attach to every API fetch call, so each route can
+// independently check the credentials (not just the page UI).
+export function useAuthHeaders(): Record<string, string> {
   const ctx = useContext(AccessCodeContext);
-  if (!ctx) throw new Error("useAccessCode must be used within AccessCodeGate");
-  return ctx.code;
+  if (!ctx) throw new Error("useAuthHeaders must be used within AccessCodeGate");
+  return { "x-user-email": ctx.email, "x-access-code": ctx.passcode };
+}
+
+export function useAuthedUser(): Ctx {
+  const ctx = useContext(AccessCodeContext);
+  if (!ctx) throw new Error("useAuthedUser must be used within AccessCodeGate");
+  return ctx;
+}
+
+function readStored(): StoredAuth | null {
+  if (typeof window === "undefined") return null;
+  const raw = sessionStorage.getItem(STORAGE_KEY);
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as StoredAuth;
+  } catch {
+    return null;
+  }
 }
 
 export function AccessCodeGate({ children }: { children: ReactNode }) {
   // Lazy-initialized from sessionStorage - this only ever runs in the
   // browser (the component tree above this is client-only), so there's no
   // server-rendered HTML to mismatch against.
-  const [{ code }, setAuthState] = useState<{ code: string | null }>(() => ({
-    code: typeof window !== "undefined" ? sessionStorage.getItem(STORAGE_KEY) : null,
-  }));
-  const [input, setInput] = useState("");
+  const [auth, setAuth] = useState<StoredAuth | null>(readStored);
+  const [email, setEmail] = useState("");
+  const [passcode, setPasscode] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
 
@@ -32,14 +51,15 @@ export function AccessCodeGate({ children }: { children: ReactNode }) {
       const res = await fetch("/api/verify", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ code: input }),
+        body: JSON.stringify({ email, passcode }),
       });
       const data = await res.json();
       if (data.ok) {
-        sessionStorage.setItem(STORAGE_KEY, input);
-        setAuthState({ code: input });
+        const stored: StoredAuth = { email, passcode, name: data.name || null };
+        sessionStorage.setItem(STORAGE_KEY, JSON.stringify(stored));
+        setAuth(stored);
       } else {
-        setError(data.error || "Wrong passcode.");
+        setError(data.error || "Email or passcode not recognised.");
       }
     } catch {
       setError("Could not reach the server.");
@@ -48,20 +68,28 @@ export function AccessCodeGate({ children }: { children: ReactNode }) {
     }
   };
 
-  if (!code) {
+  if (!auth) {
     return (
       <div className="max-w-sm mx-auto mt-16">
         <h1 className="text-2xl font-semibold mb-1">Vishwa&apos;s Brief</h1>
         <p className="text-sm text-slate-500 mb-6">
-          Enter the passcode you were given to continue.
+          Sign in with the email and passcode you were given.
         </p>
         <form onSubmit={submit} className="flex flex-col gap-3">
           <input
-            type="password"
+            type="email"
             required
             autoFocus
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            className="input"
+            placeholder="Email"
+          />
+          <input
+            type="password"
+            required
+            value={passcode}
+            onChange={(e) => setPasscode(e.target.value)}
             className="input"
             placeholder="Passcode"
           />
@@ -78,5 +106,11 @@ export function AccessCodeGate({ children }: { children: ReactNode }) {
     );
   }
 
-  return <AccessCodeContext.Provider value={{ code }}>{children}</AccessCodeContext.Provider>;
+  return (
+    <AccessCodeContext.Provider
+      value={{ email: auth.email, passcode: auth.passcode, name: auth.name }}
+    >
+      {children}
+    </AccessCodeContext.Provider>
+  );
 }

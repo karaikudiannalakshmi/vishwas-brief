@@ -1,19 +1,25 @@
 import { NextRequest, NextResponse } from "next/server";
+import { checkCredentials, parseAuthorizedUsers } from "@/lib/accessCode";
 
-// Checks a passcode the user typed against the server-side ACCESS_CODE.
-// This is the "log in" step - after this succeeds, the client stores the
-// code (in sessionStorage) and sends it as a header on every later API
-// call, where each route checks it again independently (see lib/accessCode.ts).
+// Checks an email + passcode the user typed against the server-side
+// AUTHORIZED_USERS list. After this succeeds, the client stores both (in
+// sessionStorage) and sends them as headers on every later API call, where
+// each route checks them again independently (see lib/accessCode.ts).
 export async function POST(req: NextRequest) {
   const body = await req.json().catch(() => null);
-  const provided = body?.code;
-  const required = process.env.ACCESS_CODE;
+  const email = body?.email || "";
+  const passcode = body?.passcode || "";
 
-  if (!required) {
+  if (parseAuthorizedUsers().length === 0) {
     return NextResponse.json(
-      { ok: false, error: "ACCESS_CODE is not configured on the server." },
+      { ok: false, error: "AUTHORIZED_USERS is not configured on the server." },
       { status: 500 }
     );
   }
-  return NextResponse.json({ ok: provided === required });
+
+  const user = checkCredentials(email, passcode);
+  if (!user) {
+    return NextResponse.json({ ok: false, error: "Email or passcode not recognised." });
+  }
+  return NextResponse.json({ ok: true, name: user.name || null });
 }

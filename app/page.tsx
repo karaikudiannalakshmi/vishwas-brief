@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import CitationSearch from "@/components/CitationSearch";
-import { useAccessCode } from "@/lib/AccessCodeContext";
+import { useAuthHeaders, useAuthedUser } from "@/lib/AccessCodeContext";
 import { ocrFile } from "@/lib/ocr";
 import { Citation, CaseType } from "@/lib/types";
 
@@ -24,7 +24,8 @@ type LocalDoc = {
 };
 
 export default function Home() {
-  const code = useAccessCode();
+  const authHeaders = useAuthHeaders();
+  const user = useAuthedUser();
 
   const [documents, setDocuments] = useState<LocalDoc[]>([]);
   const [matterTitle, setMatterTitle] = useState("");
@@ -44,6 +45,10 @@ export default function Home() {
   const [aiDraft, setAiDraft] = useState<{ factsOfCase: string; groundsOfAppeal: string } | null>(
     null
   );
+
+  const [suggestedGrounds, setSuggestedGrounds] = useState<{ ground: string; basis: string }[]>([]);
+  const [groundsStatus, setGroundsStatus] = useState<"idle" | "loading" | "error">("idle");
+  const [groundsError, setGroundsError] = useState<string | null>(null);
 
   const ocrText = documents
     .filter((d) => d.status === "done" && d.text)
@@ -88,6 +93,32 @@ export default function Home() {
     setCitations(citations.filter((c) => c.docId !== docId));
   };
 
+  const suggestGrounds = async () => {
+    setGroundsError(null);
+    setGroundsStatus("loading");
+    try {
+      const res = await fetch("/api/research/grounds", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...authHeaders },
+        body: JSON.stringify({ caseType, facts, ocrExcerpt: ocrText }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Could not suggest grounds.");
+      setSuggestedGrounds(data.grounds || []);
+      setGroundsStatus("idle");
+    } catch (err) {
+      setGroundsStatus("error");
+      setGroundsError(err instanceof Error ? err.message : "Something went wrong.");
+    }
+  };
+
+  const addSuggestedGround = (g: { ground: string; basis: string }) => {
+    setLegalQueries((prev) =>
+      prev.trim() ? `${prev.trim()}\n\n${g.ground}` : g.ground
+    );
+    setSuggestedGrounds((prev) => prev.filter((x) => x.ground !== g.ground));
+  };
+
   const runResearchAndDraft = async () => {
     setResearchError(null);
     setAiDraft(null);
@@ -95,7 +126,7 @@ export default function Home() {
       setResearchStatus("queries");
       const qRes = await fetch("/api/research/queries", {
         method: "POST",
-        headers: { "Content-Type": "application/json", "x-access-code": code },
+        headers: { "Content-Type": "application/json", ...authHeaders },
         body: JSON.stringify({ caseType, facts, legalQueries, ocrExcerpt: ocrText }),
       });
       const qData = await qRes.json();
@@ -106,7 +137,7 @@ export default function Home() {
       const seen = new Map<string, Citation>();
       for (const q of queries) {
         const res = await fetch(`/api/citations?q=${encodeURIComponent(q)}`, {
-          headers: { "x-access-code": code },
+          headers: authHeaders,
         });
         const data = await res.json();
         if (res.ok) {
@@ -121,7 +152,7 @@ export default function Home() {
       setResearchStatus("drafting");
       const dRes = await fetch("/api/research/draft", {
         method: "POST",
-        headers: { "Content-Type": "application/json", "x-access-code": code },
+        headers: { "Content-Type": "application/json", ...authHeaders },
         body: JSON.stringify({
           caseType,
           facts,
@@ -216,7 +247,12 @@ export default function Home() {
   return (
     <div className="grid lg:grid-cols-2 gap-8">
       <div>
-        <h1 className="text-2xl font-semibold mb-1">Vishwa&apos;s Brief</h1>
+        <div className="flex items-start justify-between gap-2 mb-1">
+          <h1 className="text-2xl font-semibold">Vishwa&apos;s Brief</h1>
+          <span className="text-xs text-slate-500 mt-1">
+            Signed in as {user.name || user.email}
+          </span>
+        </div>
         <p className="text-sm text-slate-500 mb-6">
           One-shot case-law research and brief preparer. Nothing you enter
           here is saved anywhere — download the finished brief before you
@@ -300,14 +336,52 @@ export default function Home() {
             />
           </Field>
 
-          <Field label="Questions / grounds to be addressed">
+          <div>
+            <div className="flex items-center justify-between mb-1">
+              <span className="block text-sm font-medium text-slate-700">
+                Questions / grounds to be addressed
+              </span>
+              <button
+                type="button"
+                onClick={suggestGrounds}
+                disabled={groundsStatus === "loading" || (!facts && !ocrText)}
+                className="rounded-md border border-slate-300 px-2 py-1 text-xs hover:bg-slate-100 disabled:opacity-50 whitespace-nowrap"
+              >
+                {groundsStatus === "loading" ? "Reading facts…" : "Suggest grounds"}
+              </button>
+            </div>
             <textarea
               value={legalQueries}
               onChange={(e) => setLegalQueries(e.target.value)}
               className="input min-h-[100px]"
-              placeholder="e.g. Is the disallowance under Sec 40(a)(ia) sustainable given TDS was deposited before the return due date?"
+              placeholder="e.g. Is the disallowance under Sec 40(a)(ia) sustainable given TDS was deposited before the return due date? Or click 'Suggest grounds' to have the app propose some from the facts/document."
             />
-          </Field>
+            {groundsStatus === "error" && (
+              <p className="text-xs text-red-600 mt-1">{groundsError}</p>
+            )}
+            {suggestedGrounds.length > 0 && (
+              <div className="mt-2 rounded-md border border-slate-200 bg-slate-50 p-2">
+                <p className="text-xs font-medium text-slate-700 mb-1">
+                  Suggested from the facts/document — click to add, edit after:
+                </p>
+                <ul className="flex flex-col gap-1.5">
+                  {suggestedGrounds.map((g) => (
+                    <li key={g.ground} className="text-xs bg-white rounded border border-slate-200 p-2">
+                      <p className="text-slate-800">{g.ground}</p>
+                      <p className="text-slate-500 mt-0.5">{g.basis}</p>
+                      <button
+                        type="button"
+                        onClick={() => addSuggestedGround(g)}
+                        className="mt-1 rounded border border-slate-300 px-2 py-0.5 text-xs hover:bg-slate-100"
+                      >
+                        + Add
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
 
           <div className="rounded-lg border border-slate-200 bg-white p-4">
             <h3 className="font-medium text-slate-900 mb-1">Automatic case-law research</h3>
